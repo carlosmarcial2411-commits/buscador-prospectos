@@ -1,3 +1,3 @@
-"""Buscador de clientes potenciales en EE. UU. con la API oficial de Google Places."""
+"""Buscador de clientes potenciales en EE. UU. con OpenStreetMap y Google Places."""
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

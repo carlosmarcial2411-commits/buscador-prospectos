@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from prospectos.emails import BuscadorEmails
 from prospectos.models import ESTADOS, Contacto, NoContactar, Prospecto
+from prospectos.osm import ClienteOSM
 from prospectos.places import ClientePlaces, Lugar
 from prospectos.puntaje import calcular_puntaje
 
@@ -64,8 +65,35 @@ def recalcular_puntaje(p: Prospecto) -> None:
 def _aplicar_lugar(p: Prospecto, lugar: Lugar, dias_vencimiento: int) -> None:
     for campo in CAMPOS_GOOGLE:
         setattr(p, campo, getattr(lugar, campo))
-    p.datos_google_hasta = datetime.now(UTC) + timedelta(days=dias_vencimiento)
+    if p.fuente == "google":
+        p.datos_google_hasta = datetime.now(UTC) + timedelta(days=dias_vencimiento)
+    if lugar.email and not p.email:
+        p.email, p.email_fuente, p.email_revisado = lugar.email, "OpenStreetMap", True
     recalcular_puntaje(p)
+
+
+def _guardar_lugares(
+    sesion: Session,
+    lugares: list[Lugar],
+    rubro: str,
+    ciudad: str,
+    fuente: str,
+    dias_vencimiento: int,
+    resumen: "ResumenBusqueda",
+) -> None:
+    for lugar in lugares:
+        if esta_en_baja(sesion, lugar.place_id, lugar.telefono, lugar.email):
+            resumen.salteados_baja += 1
+            continue
+        p = sesion.scalar(select(Prospecto).where(Prospecto.place_id == lugar.place_id))
+        if p is None:
+            p = Prospecto(place_id=lugar.place_id, rubro=rubro, ciudad=ciudad, fuente=fuente)
+            sesion.add(p)
+            resumen.nuevos += 1
+        else:
+            resumen.actualizados += 1
+        _aplicar_lugar(p, lugar, dias_vencimiento)
+    sesion.commit()
 
 
 def buscar(
@@ -76,27 +104,24 @@ def buscar(
     paginas: int = 1,
     dias_vencimiento: int = 30,
 ) -> ResumenBusqueda:
+    """Busca con Google Places (hasta 3 páginas de 20 resultados)."""
     resumen = ResumenBusqueda()
     texto = f"{rubro} en {ciudad}"
     token: str | None = None
-    for _ in range(max(1, min(paginas, 3))):  # Text Search devuelve hasta 3 páginas
+    for _ in range(max(1, min(paginas, 3))):
         lugares, token = cliente.buscar_texto(texto, token)
         resumen.paginas += 1
-        for lugar in lugares:
-            if esta_en_baja(sesion, lugar.place_id, lugar.telefono, None):
-                resumen.salteados_baja += 1
-                continue
-            p = sesion.scalar(select(Prospecto).where(Prospecto.place_id == lugar.place_id))
-            if p is None:
-                p = Prospecto(place_id=lugar.place_id, rubro=rubro, ciudad=ciudad)
-                sesion.add(p)
-                resumen.nuevos += 1
-            else:
-                resumen.actualizados += 1
-            _aplicar_lugar(p, lugar, dias_vencimiento)
-        sesion.commit()
+        _guardar_lugares(sesion, lugares, rubro, ciudad, "google", dias_vencimiento, resumen)
         if not token:
             break
+    return resumen
+
+
+def buscar_osm(sesion: Session, cliente: ClienteOSM, rubro: str, ciudad: str) -> ResumenBusqueda:
+    """Busca con OpenStreetMap (gratis, sin clave). Los datos no vencen (licencia ODbL)."""
+    resumen = ResumenBusqueda(paginas=1)
+    lugares = cliente.buscar(rubro, ciudad)
+    _guardar_lugares(sesion, lugares, rubro, ciudad, "osm", 0, resumen)
     return resumen
 
 
@@ -132,7 +157,9 @@ def vencidos(sesion: Session, cuando: datetime | None = None) -> list[Prospecto]
     return [
         p
         for p in sesion.scalars(
-            select(Prospecto).where(Prospecto.datos_google_hasta.is_not(None))
+            select(Prospecto).where(
+                Prospecto.fuente == "google", Prospecto.datos_google_hasta.is_not(None)
+            )
         ).all()
         if a_utc(p.datos_google_hasta) <= cuando
     ]
@@ -158,7 +185,9 @@ def refrescar(
     """
     ahora_ = datetime.now(UTC)
     activos = sesion.scalars(
-        select(Prospecto).where(Prospecto.estado.not_in(ESTADOS_CERRADOS))
+        select(Prospecto).where(
+            Prospecto.estado.not_in(ESTADOS_CERRADOS), Prospecto.fuente == "google"
+        )
     ).all()
     a_renovar = [
         p for p in activos if p.datos_google_hasta is None or a_utc(p.datos_google_hasta) <= ahora_

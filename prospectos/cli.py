@@ -12,10 +12,11 @@ from prospectos.config import get_settings
 from prospectos.db import crear_sesion
 from prospectos.emails import BuscadorEmails
 from prospectos.exportar import exportar as exportar_archivo
+from prospectos.osm import ClienteOSM, ErrorOSM
 from prospectos.places import ClientePlaces, ErrorPlaces, LimiteMensualAlcanzado, consultas_del_mes
 
 app = typer.Typer(
-    help="Buscador de clientes potenciales en EE. UU. con la API oficial de Google Places.",
+    help="Buscador de clientes potenciales en EE. UU. (OpenStreetMap y Google Places).",
     no_args_is_help=True,
 )
 consola = Console()
@@ -37,37 +38,46 @@ def _salir_con_error(mensaje: str) -> None:
 
 @app.command()
 def buscar(
-    rubro: Annotated[str, typer.Option(help="Ej.: 'jardinería', 'limpieza de casas', 'roofing'")],
+    rubro: Annotated[str, typer.Option(help="Ej.: 'jardinería', 'limpieza', 'techos'")],
     ciudad: Annotated[str, typer.Option(help="Ej.: 'Houston, TX'")],
-    paginas: Annotated[int, typer.Option(min=1, max=3, help="Páginas de 20 resultados")] = 1,
+    fuente: Annotated[
+        str, typer.Option(help="'osm' (gratis, sin clave) o 'google' (Places API)")
+    ] = "osm",
+    paginas: Annotated[int, typer.Option(min=1, max=3, help="Solo Google: páginas de 20")] = 1,
 ):
-    """Busca negocios con la API oficial de Google Places y los guarda."""
+    """Busca negocios por rubro y ciudad y los guarda sin duplicados."""
+    s = get_settings()
     with _sesion() as sesion:
         try:
-            r = servicio.buscar(
-                sesion,
-                _cliente(sesion),
-                rubro,
-                ciudad,
-                paginas,
-                get_settings().dias_vencimiento_google,
-            )
-        except (ErrorPlaces, LimiteMensualAlcanzado) as e:
+            if fuente == "google":
+                r = servicio.buscar(
+                    sesion, _cliente(sesion), rubro, ciudad, paginas, s.dias_vencimiento_google
+                )
+            elif fuente == "osm":
+                _exigir_email_contacto()
+                r = servicio.buscar_osm(sesion, ClienteOSM(s.user_agent), rubro, ciudad)
+            else:
+                _salir_con_error("Fuente inválida: usá 'osm' o 'google'.")
+        except (ErrorPlaces, LimiteMensualAlcanzado, ErrorOSM) as e:
             _salir_con_error(str(e))
     consola.print(
-        f"Páginas consultadas: {r.paginas} | nuevos: {r.nuevos} | actualizados: {r.actualizados}"
+        f"Fuente: {fuente} | nuevos: {r.nuevos} | actualizados: {r.actualizados}"
         f" | salteados por baja: {r.salteados_baja}"
     )
+
+
+def _exigir_email_contacto() -> None:
+    if get_settings().email_contacto.endswith("example.com"):
+        _salir_con_error(
+            "Configurá EMAIL_CONTACTO en .env: se usa para identificarte ante los sitios."
+        )
 
 
 @app.command()
 def emails(limite: Annotated[int, typer.Option(help="Sitios a revisar en esta tanda")] = 20):
     """Busca el mail público en el sitio web de cada negocio (respeta robots.txt)."""
     s = get_settings()
-    if s.email_contacto.endswith("example.com"):
-        _salir_con_error(
-            "Configurá EMAIL_CONTACTO en .env: se usa para identificarte ante los sitios."
-        )
+    _exigir_email_contacto()
     buscador = BuscadorEmails(s.user_agent, s.pausa_entre_pedidos, s.paginas_por_sitio)
     with _sesion() as sesion:
         for p, motivo in servicio.completar_emails(sesion, buscador, limite):
@@ -83,7 +93,7 @@ def listar_cmd(
     """Muestra los prospectos ordenados por puntaje."""
     with _sesion() as sesion:
         filas = servicio.listar(sesion, estado, min_puntaje, limite)
-    tabla = Table("ID", "Pts", "Negocio", "Teléfono", "Email", "Ciudad", "Estado")
+    tabla = Table("ID", "Pts", "Negocio", "Teléfono", "Email", "Ciudad", "Fuente", "Estado")
     for p in filas:
         tabla.add_row(
             str(p.id),
@@ -92,6 +102,7 @@ def listar_cmd(
             p.telefono or "-",
             p.email or "-",
             p.ciudad,
+            p.fuente,
             p.estado,
         )
     consola.print(tabla)

@@ -1,4 +1,4 @@
-"""Exporta la lista de llamadas a Excel o CSV, con la atribución que pide Google."""
+"""Exporta la lista de llamadas a Excel o CSV, con la atribución de cada fuente."""
 
 import csv
 from datetime import UTC, datetime
@@ -9,9 +9,10 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from prospectos.models import Prospecto
+from prospectos.osm import ATRIBUCION_OSM
 
-ATRIBUCION = (
-    "Datos de negocios: Google Maps. Válidos hasta la fecha indicada en 'Datos válidos hasta'."
+ATRIBUCION_GOOGLE = (
+    "Datos de Google Maps: válidos hasta la fecha de la columna 'Datos válidos hasta'."
 )
 COLUMNAS = (
     ("ID", "id", 6),
@@ -23,6 +24,7 @@ COLUMNAS = (
     ("Dirección", "direccion", 40),
     ("Rubro", "rubro", 16),
     ("Ciudad", "ciudad", 16),
+    ("Fuente", "fuente", 10),
     ("Reseñas", "cant_resenas", 9),
     ("Rating", "rating", 8),
     ("Estado", "estado", 14),
@@ -39,6 +41,16 @@ def _valor(p: Prospecto, campo: str):
     return valor
 
 
+def atribuciones(prospectos: list[Prospecto]) -> list[str]:
+    fuentes = {p.fuente for p in prospectos}
+    textos = []
+    if "google" in fuentes:
+        textos.append(ATRIBUCION_GOOGLE)
+    if "osm" in fuentes:
+        textos.append(f"Datos de negocios: {ATRIBUCION_OSM}.")
+    return textos
+
+
 def exportar(prospectos: list[Prospecto], archivo: Path) -> Path:
     prospectos = [p for p in prospectos if p.estado != "no_contactar"]
     if archivo.suffix.lower() == ".csv":
@@ -48,7 +60,8 @@ def exportar(prospectos: list[Prospecto], archivo: Path) -> Path:
             for p in prospectos:
                 escritor.writerow([_valor(p, c[1]) for c in COLUMNAS])
             escritor.writerow([])
-            escritor.writerow([ATRIBUCION])
+            for texto in atribuciones(prospectos):
+                escritor.writerow([texto])
         return archivo
 
     libro = Workbook()
@@ -65,7 +78,8 @@ def exportar(prospectos: list[Prospecto], archivo: Path) -> Path:
     hoja.freeze_panes = "C2"
     hoja.auto_filter.ref = f"A1:{get_column_letter(len(COLUMNAS))}{len(prospectos) + 1}"
     hoja.append([])
-    hoja.append([ATRIBUCION])
+    for texto in atribuciones(prospectos):
+        hoja.append([texto])
     hoja.append([f"Generado el {datetime.now(UTC):%Y-%m-%d}"])
     libro.save(archivo)
     return archivo

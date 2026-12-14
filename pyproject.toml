@@ -1,7 +1,7 @@
 [project]
 name = "buscador-prospectos"
-version = "1.0.0"
-description = "Buscador de clientes potenciales en EE. UU. con la API oficial de Google Places"
+version = "1.1.0"
+description = "Buscador de clientes potenciales en EE. UU. con OpenStreetMap y Google Places"
 requires-python = ">=3.11"
 
 [tool.ruff]

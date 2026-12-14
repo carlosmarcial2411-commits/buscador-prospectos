@@ -1,5 +1,8 @@
 """Tablas de la base.
 
+Fuentes: "google" (Places API) u "osm" (OpenStreetMap, licencia ODbL: se puede
+guardar citando la fuente, por eso no vence).
+
 Separación clave para cumplir los términos de Google Maps Platform:
 - Datos de Google (nombre, dirección, teléfono, web, rating): tienen fecha de
   vencimiento (`datos_google_hasta`) y se borran o renuevan al vencer.
@@ -34,6 +37,7 @@ class Prospecto(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     place_id: Mapped[str] = mapped_column(String(300), unique=True, index=True)
+    fuente: Mapped[str] = mapped_column(String(20), default="google")  # google | osm
 
     # Contexto de la búsqueda (dato propio)
     rubro: Mapped[str] = mapped_column(String(100))

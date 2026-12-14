@@ -51,6 +51,7 @@ class Lugar:
     cant_resenas: int | None
     estado_negocio: str | None
     tipo: str | None
+    email: str | None = None
 
     @classmethod
     def desde_api(cls, data: dict) -> "Lugar":
