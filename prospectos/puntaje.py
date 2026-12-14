@@ -7,6 +7,21 @@ junto al prospecto, así se puede revisar por qué quedó arriba o abajo.
 import re
 import unicodedata
 
+# Apellidos hispanos frecuentes en EE. UU.: suelen indicar dueños hispanohablantes.
+APELLIDOS_HISPANOS = set(
+    """
+    garcia rodriguez martinez hernandez lopez gonzalez perez sanchez ramirez torres flores
+    rivera gomez diaz reyes morales cruz ortiz gutierrez chavez ramos ruiz alvarez mendoza
+    vasquez vazquez castillo jimenez moreno romero herrera medina aguilar garza castro vargas
+    fernandez guzman munoz salazar soto delgado pena rios contreras sandoval guerrero estrada
+    godinez avila silva rojas juarez cortez cortes luna dominguez molina espinoza navarro
+    rosales campos vega fuentes cervantes rangel ochoa nunez sosa velasquez acosta cabrera
+    trevino villarreal zamora ibarra mejia carrillo maldonado orozco padilla pacheco valdez
+    galvan bautista santiago escobar figueroa marquez solis lara cardenas leon serrano duran
+    salinas montoya cisneros miranda arellano zuniga barrera hidalgo calderon beltran
+    """.split()
+)
+
 ARTICULOS = {"y", "los", "las", "el", "la", "de", "del"}
 PALABRAS_FUERTES = {
     "jardineria",
@@ -39,7 +54,11 @@ def parece_espanol(nombre: str | None) -> bool:
     if re.search(r"[ñÑáéíóúÁÉÍÓÚ]", nombre):
         return True
     palabras = set(re.findall(r"[a-z]+", _normalizar(nombre)))
-    return bool(palabras & PALABRAS_FUERTES) or len(palabras & ARTICULOS) >= 2
+    return (
+        bool(palabras & PALABRAS_FUERTES)
+        or bool(palabras & APELLIDOS_HISPANOS)
+        or len(palabras & ARTICULOS) >= 2
+    )
 
 
 def calcular_puntaje(
@@ -60,7 +79,7 @@ def calcular_puntaje(
     motivos = ["tiene teléfono (+35)"]
     if parece_espanol(nombre):
         puntaje += 25
-        motivos.append("nombre en español (+25)")
+        motivos.append("nombre en español o apellido hispano (+25)")
     if not sitio_web:
         puntaje += 15
         motivos.append("sin sitio web: poca atención digital (+15)")

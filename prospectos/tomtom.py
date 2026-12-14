@@ -23,17 +23,17 @@ URL_BASE = "https://api.tomtom.com/search/2"
 ATRIBUCION_TOMTOM = "Datos de negocios: © TomTom"
 
 # Los negocios en TomTom están en inglés: se traduce el rubro para buscar mejor.
-TRADUCCIONES = {
-    "jardineria": "landscaping",
-    "limpieza": "house cleaning",
-    "techos": "roofing contractor",
-    "pintura": "painting contractor",
-    "construccion": "construction contractor",
-    "remodelacion": "remodeling contractor",
-    "plomeria": "plumber",
-    "electricidad": "electrician",
-    "aire acondicionado": "hvac",
-    "mudanzas": "moving company",
+TRADUCCIONES: dict[str, list[str]] = {
+    "jardineria": ["landscaping", "lawn care", "lawn service", "landscaper"],
+    "limpieza": ["house cleaning", "maid service", "cleaning service", "janitorial service"],
+    "techos": ["roofing contractor", "roofer", "roof repair"],
+    "pintura": ["painting contractor", "house painter", "painting service"],
+    "construccion": ["construction contractor", "general contractor", "remodeling"],
+    "remodelacion": ["remodeling contractor", "home remodeling"],
+    "plomeria": ["plumber", "plumbing service"],
+    "electricidad": ["electrician", "electrical contractor"],
+    "aire acondicionado": ["hvac", "air conditioning repair", "heating and cooling"],
+    "mudanzas": ["moving company", "movers"],
 }
 
 
@@ -45,12 +45,13 @@ class LimiteDiarioAlcanzado(Exception):
     pass
 
 
-def consulta_en_ingles(rubro: str) -> str:
+def consultas_en_ingles(rubro: str) -> list[str]:
+    """Variantes en inglés del rubro (TomTom guarda los negocios en inglés)."""
     clave = normalizar(rubro)
-    for es, en in TRADUCCIONES.items():
+    for es, variantes in TRADUCCIONES.items():
         if es in clave:
-            return en
-    return rubro.strip()
+            return variantes
+    return [rubro.strip()]
 
 
 def consultas_de_hoy(sesion: Session, cuando: datetime | None = None) -> int:
@@ -134,9 +135,17 @@ class ClienteTomTom:
     def buscar(
         self, rubro: str, ciudad: str, paginas: int = 1, radio_m: int = 40_000
     ) -> list[Lugar]:
-        """Hasta `paginas` páginas de 100 negocios alrededor del centro de la ciudad."""
+        """Busca cada variante del rubro (hasta `paginas` páginas de 100) y une los resultados."""
         lat, lon = self.centro_de_ciudad(ciudad)
-        texto = consulta_en_ingles(rubro)
+        por_id: dict[str, Lugar] = {}
+        for texto in consultas_en_ingles(rubro):
+            for lugar in self._buscar_texto(texto, ciudad, lat, lon, paginas, radio_m):
+                por_id.setdefault(lugar.place_id, lugar)
+        return list(por_id.values())
+
+    def _buscar_texto(
+        self, texto: str, ciudad: str, lat: float, lon: float, paginas: int, radio_m: int
+    ) -> list[Lugar]:
         lugares: list[Lugar] = []
         for pagina in range(max(1, min(paginas, 10))):
             data = self._get(

@@ -131,7 +131,10 @@ def test_puntaje_negocio_cerrado():
         ("Los Hermanos Roofing", True),
         ("Peña Painting", True),
         ("Green Lawn Care", False),
-        ("De Leon Landscaping", False),
+        ("Godinez House Cleaning", True),
+        ("Castillo Cleaning House", True),
+        ("De Leon Landscaping", True),
+        ("Smith & Sons Landscaping", False),
     ],
 )
 def test_parece_espanol(nombre, esperado):

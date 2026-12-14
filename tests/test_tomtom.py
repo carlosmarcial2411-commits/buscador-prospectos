@@ -6,8 +6,8 @@ from prospectos.tomtom import (
     ClienteTomTom,
     ErrorTomTom,
     LimiteDiarioAlcanzado,
-    consulta_en_ingles,
     consultas_de_hoy,
+    consultas_en_ingles,
 )
 
 GEOCODE = {"results": [{"position": {"lat": 29.76, "lon": -95.37}}]}
@@ -52,11 +52,11 @@ def test_busca_traduce_y_pagina(sesion):
         ],
         pedidos,
     )
-    lugares = c.buscar("limpieza de casas", "Houston, TX", paginas=5)
+    lugares = c.buscar("carpet cleaning", "Houston, TX", paginas=5)
 
     assert len(lugares) == 150 and len(pedidos) == 3  # se detiene al no haber más
     busqueda = pedidos[1].url
-    assert "house%20cleaning" in str(busqueda) and busqueda.params["countrySet"] == "US"
+    assert "carpet%20cleaning" in str(busqueda) and busqueda.params["countrySet"] == "US"
     assert busqueda.params["lat"] == "29.76" and pedidos[2].url.params["ofs"] == "100"
     assert lugares[0].place_id == "tomtom:ID0" and lugares[0].telefono == "+1 713-555-0000"
     assert consultas_de_hoy(sesion) == 3
@@ -94,14 +94,35 @@ def test_sin_clave(sesion):
 
 
 def test_traducciones():
-    assert consulta_en_ingles("Jardinería") == "landscaping"
-    assert consulta_en_ingles("dentist") == "dentist"
+    assert consultas_en_ingles("Jardinería")[0] == "landscaping"
+    assert consultas_en_ingles("dentist") == ["dentist"]
+
+
+def test_varias_variantes_sin_duplicados(sesion):
+    pedidos = []
+    resp_a = {"summary": {"totalResults": 2}, "results": [poi(1, "A"), poi(2, "B")]}
+    resp_b = {"summary": {"totalResults": 2}, "results": [poi(2, "B"), poi(3, "C")]}
+    vacia = {"summary": {"totalResults": 0}, "results": []}
+    c = cliente(
+        sesion,
+        [
+            httpx.Response(200, json=GEOCODE),
+            httpx.Response(200, json=resp_a),
+            httpx.Response(200, json=resp_b),
+            httpx.Response(200, json=vacia),
+            httpx.Response(200, json=vacia),
+        ],
+        pedidos,
+    )
+    lugares = c.buscar("limpieza", "Houston, TX")
+    assert sorted(lu.place_id for lu in lugares) == ["tomtom:ID1", "tomtom:ID2", "tomtom:ID3"]
+    assert len(pedidos) == 5  # geocodificación + 4 variantes
 
 
 def test_guardar_tomtom_vence_y_se_refresca(sesion):
     datos = {"summary": {"totalResults": 1}, "results": [poi(7, "Limpieza Martínez")]}
     c = cliente(sesion, [httpx.Response(200, json=GEOCODE), httpx.Response(200, json=datos)])
-    r = servicio.buscar_tomtom(sesion, c, "limpieza", "Houston, TX")
+    r = servicio.buscar_tomtom(sesion, c, "maid cleaning", "Houston, TX")
     p = servicio.listar(sesion)[0]
     assert r.nuevos == 1 and p.fuente == "tomtom" and p.datos_google_hasta is not None
     assert p.puntaje == 75  # teléfono + español + sin web
