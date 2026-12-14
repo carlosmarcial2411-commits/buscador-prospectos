@@ -1,0 +1,207 @@
+"""Comandos de consola: `python -m prospectos --help`."""
+
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from prospectos import servicio
+from prospectos.config import get_settings
+from prospectos.db import crear_sesion
+from prospectos.emails import BuscadorEmails
+from prospectos.exportar import exportar as exportar_archivo
+from prospectos.places import ClientePlaces, ErrorPlaces, LimiteMensualAlcanzado, consultas_del_mes
+
+app = typer.Typer(
+    help="Buscador de clientes potenciales en EE. UU. con la API oficial de Google Places.",
+    no_args_is_help=True,
+)
+consola = Console()
+
+
+def _sesion():
+    return crear_sesion(get_settings().database_url)()
+
+
+def _cliente(sesion) -> ClientePlaces:
+    s = get_settings()
+    return ClientePlaces(s.google_maps_api_key, sesion, s.limite_consultas_mes)
+
+
+def _salir_con_error(mensaje: str) -> None:
+    consola.print(f"[red]{mensaje}[/red]")
+    raise typer.Exit(1)
+
+
+@app.command()
+def buscar(
+    rubro: Annotated[str, typer.Option(help="Ej.: 'jardinería', 'limpieza de casas', 'roofing'")],
+    ciudad: Annotated[str, typer.Option(help="Ej.: 'Houston, TX'")],
+    paginas: Annotated[int, typer.Option(min=1, max=3, help="Páginas de 20 resultados")] = 1,
+):
+    """Busca negocios con la API oficial de Google Places y los guarda."""
+    with _sesion() as sesion:
+        try:
+            r = servicio.buscar(
+                sesion,
+                _cliente(sesion),
+                rubro,
+                ciudad,
+                paginas,
+                get_settings().dias_vencimiento_google,
+            )
+        except (ErrorPlaces, LimiteMensualAlcanzado) as e:
+            _salir_con_error(str(e))
+    consola.print(
+        f"Páginas consultadas: {r.paginas} | nuevos: {r.nuevos} | actualizados: {r.actualizados}"
+        f" | salteados por baja: {r.salteados_baja}"
+    )
+
+
+@app.command()
+def emails(limite: Annotated[int, typer.Option(help="Sitios a revisar en esta tanda")] = 20):
+    """Busca el mail público en el sitio web de cada negocio (respeta robots.txt)."""
+    s = get_settings()
+    if s.email_contacto.endswith("example.com"):
+        _salir_con_error(
+            "Configurá EMAIL_CONTACTO en .env: se usa para identificarte ante los sitios."
+        )
+    buscador = BuscadorEmails(s.user_agent, s.pausa_entre_pedidos, s.paginas_por_sitio)
+    with _sesion() as sesion:
+        for p, motivo in servicio.completar_emails(sesion, buscador, limite):
+            consola.print(f"#{p.id} {p.nombre}: {p.email or '-'} ({motivo})")
+
+
+@app.command("listar")
+def listar_cmd(
+    estado: Annotated[str | None, typer.Option(help="Filtrar por estado")] = None,
+    min_puntaje: Annotated[int, typer.Option(help="Puntaje mínimo")] = 0,
+    limite: int = 30,
+):
+    """Muestra los prospectos ordenados por puntaje."""
+    with _sesion() as sesion:
+        filas = servicio.listar(sesion, estado, min_puntaje, limite)
+    tabla = Table("ID", "Pts", "Negocio", "Teléfono", "Email", "Ciudad", "Estado")
+    for p in filas:
+        tabla.add_row(
+            str(p.id),
+            str(p.puntaje),
+            p.nombre or "(datos vencidos)",
+            p.telefono or "-",
+            p.email or "-",
+            p.ciudad,
+            p.estado,
+        )
+    consola.print(tabla)
+
+
+@app.command()
+def ver(prospecto_id: int):
+    """Muestra el detalle y el historial de un prospecto."""
+    with _sesion() as sesion:
+        try:
+            p = servicio.obtener(sesion, prospecto_id)
+        except ValueError as e:
+            _salir_con_error(str(e))
+        consola.print(f"[bold]#{p.id} {p.nombre or '(datos vencidos: usá refrescar)'}[/bold]")
+        for etiqueta, valor in (
+            ("Teléfono", p.telefono),
+            ("Email", p.email),
+            ("Sitio", p.sitio_web),
+            ("Dirección", p.direccion),
+            ("Reseñas", p.cant_resenas),
+            ("Estado", p.estado),
+            ("Puntaje", f"{p.puntaje} ({p.motivos_puntaje})"),
+            ("Notas", p.notas),
+        ):
+            consola.print(f"  {etiqueta}: {valor if valor not in (None, '') else '-'}")
+        for c in p.contactos:
+            consola.print(f"  - {c.fecha:%Y-%m-%d} {c.canal}: {c.resultado}. {c.nota}")
+
+
+@app.command()
+def contacto(
+    prospecto_id: int,
+    canal: Annotated[str, typer.Option(help="llamada, whatsapp, email…")],
+    resultado: Annotated[str, typer.Option(help="Ej.: 'no atendió', 'pidió info'")],
+    nota: str = "",
+    estado: Annotated[str | None, typer.Option(help="Nuevo estado (opcional)")] = None,
+):
+    """Registra un contacto con un prospecto."""
+    with _sesion() as sesion:
+        try:
+            p = servicio.registrar_contacto(sesion, prospecto_id, canal, resultado, nota, estado)
+        except ValueError as e:
+            _salir_con_error(str(e))
+    consola.print(f"Contacto registrado. Estado actual: {p.estado}")
+
+
+@app.command()
+def estado(prospecto_id: int, nuevo: str):
+    """Cambia el estado de un prospecto.
+
+    Opciones: nuevo, contactado, interesado, demo_agendada, cerrado, descartado, no_contactar.
+    """
+    with _sesion() as sesion:
+        try:
+            p = servicio.cambiar_estado(sesion, prospecto_id, nuevo)
+        except ValueError as e:
+            _salir_con_error(str(e))
+    consola.print(f"#{p.id} ahora está en '{p.estado}'.")
+
+
+@app.command("baja")
+def baja(prospecto_id: int, motivo: str = "pidió no ser contactado"):
+    """Agrega el negocio a la lista de no contactar (permanente)."""
+    with _sesion() as sesion:
+        try:
+            servicio.marcar_no_contactar(sesion, prospecto_id, motivo)
+        except ValueError as e:
+            _salir_con_error(str(e))
+    consola.print("Agregado a la lista de no contactar. No volverá a aparecer.")
+
+
+@app.command()
+def refrescar(limite: int = 50):
+    """Renueva por place_id los datos vencidos de los prospectos activos."""
+    with _sesion() as sesion:
+        try:
+            renovados, perdidos = servicio.refrescar(
+                sesion, _cliente(sesion), get_settings().dias_vencimiento_google, limite
+            )
+        except (ErrorPlaces, LimiteMensualAlcanzado) as e:
+            _salir_con_error(str(e))
+    consola.print(f"Renovados: {renovados} | ya no figuran en Google: {perdidos}")
+
+
+@app.command()
+def purgar():
+    """Borra los datos de Google vencidos (quedan el place_id y tus notas)."""
+    with _sesion() as sesion:
+        cantidad = servicio.purgar_vencidos(sesion)
+    consola.print(f"Datos de Google borrados en {cantidad} prospectos.")
+
+
+@app.command()
+def exportar(
+    archivo: Annotated[Path, typer.Option(help="Ruta .xlsx o .csv")] = Path("prospectos.xlsx"),
+    estado: Annotated[str | None, typer.Option()] = None,
+    min_puntaje: int = 0,
+):
+    """Exporta la lista de llamadas a Excel o CSV."""
+    with _sesion() as sesion:
+        servicio.purgar_vencidos(sesion)
+        filas = servicio.listar(sesion, estado, min_puntaje, limite=10_000)
+    exportar_archivo(filas, archivo)
+    consola.print(f"Exportados {len(filas)} prospectos a {archivo}")
+
+
+@app.command()
+def uso():
+    """Muestra cuántas consultas a Google se usaron este mes."""
+    s = get_settings()
+    with _sesion() as sesion:
+        for tipo in ("text_search", "place_details"):
+            consola.print(f"{tipo}: {consultas_del_mes(sesion, tipo)} de {s.limite_consultas_mes}")
