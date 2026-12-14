@@ -98,7 +98,7 @@ def test_refrescar_renueva_por_place_id(sesion):
     cliente = ClientePlaces(
         "K", sesion, 900, http=httpx.Client(transport=httpx.MockTransport(manejar))
     )
-    renovados, perdidos = servicio.refrescar(sesion, cliente)
+    renovados, perdidos = servicio.refrescar(sesion, {"google": cliente})
     assert (renovados, perdidos) == (1, 2)
     assert servicio.obtener(sesion, 1).telefono == "(713) 555-0100"
 

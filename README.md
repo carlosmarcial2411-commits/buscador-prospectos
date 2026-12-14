@@ -3,19 +3,24 @@
 ![CI](https://github.com/carlosmarcial2411-commits/buscador-prospectos/actions/workflows/ci.yml/badge.svg)
 
 Herramienta de línea de comandos en Python para **encontrar, puntuar y gestionar clientes
-potenciales** (pequeños negocios de servicios en Estados Unidos) a partir de dos fuentes
-legales: **OpenStreetMap** (gratis, sin clave) y la **API oficial de Google Places**, con
-reglas incorporadas para cumplir sus términos de uso y las normas de contacto comercial de
-EE. UU.
+potenciales** (pequeños negocios de servicios en Estados Unidos) a partir de tres fuentes
+legales: **TomTom Search API** (gratis, sin tarjeta), **OpenStreetMap** (gratis, sin clave) y
+la **API oficial de Google Places**, con reglas incorporadas para cumplir sus términos de uso
+y las normas de contacto comercial de EE. UU.
 
 ## Fuentes de datos
 
-| | OpenStreetMap (`--fuente osm`, por defecto) | Google Places (`--fuente google`) |
-|---|---|---|
-| Costo | Gratis, sin clave ni tarjeta | Cupo gratis mensual; requiere cuenta de Google Cloud con tarjeta |
-| Cobertura | Menor: depende de lo que cargó la comunidad | Muy alta |
-| Guardado | Permitido citando la fuente (licencia ODbL) | Solo el `place_id`; el resto vence a los 30 días |
-| Mails | A veces publicados en el propio mapa | No; se buscan en el sitio web del negocio |
+| | TomTom (`--fuente tomtom`, por defecto) | OpenStreetMap (`--fuente osm`) | Google Places (`--fuente google`) |
+|---|---|---|---|
+| Costo | Cupo gratis diario, **sin tarjeta**; al agotarse responde 429 y no cobra | Gratis, sin clave | Cupo gratis mensual; requiere tarjeta |
+| Cobertura | Alta (datos comerciales) | Menor: depende de la comunidad | Muy alta |
+| Guardado | Solo el id; el resto vence a los 30 días | Permitido citando la fuente (ODbL) | Solo el `place_id`; el resto vence |
+| Mails | No; se buscan en el sitio web del negocio | A veces en el propio mapa | No; se buscan en el sitio web |
+
+TomTom guarda los negocios en inglés, así que el programa traduce los rubros más comunes
+("limpieza" → "house cleaning", "jardinería" → "landscaping", etc.) y busca en un radio de
+40 km alrededor del centro de la ciudad, en páginas de 100 resultados. Tiene un tope diario
+propio (2.000 por defecto) por debajo del cupo gratuito.
 
 OpenStreetMap usa servidores públicos y voluntarios (Nominatim y Overpass). El programa
 respeta sus políticas (User-Agent identificado, 1 pedido por segundo a Nominatim) y, si un
@@ -43,6 +48,11 @@ de bajas) con exportación a Excel.
 ## Cumplimiento legal y de términos de uso
 
 Esto no es asesoramiento legal; son las reglas que el programa aplica por diseño.
+
+**TomTom**
+- Clave gratuita de my.tomtom.com, sin tarjeta: si se agota el cupo, la API corta (429).
+- Los datos de TomTom se tratan como los de Google: vencen y se renuevan por id, y las
+  exportaciones incluyen "© TomTom".
 
 **OpenStreetMap**
 - Datos bajo licencia ODbL: las exportaciones incluyen "© colaboradores de OpenStreetMap".
@@ -104,8 +114,9 @@ pip install -r requirements.txt
 cp .env.example .env    # en Windows: copy .env.example .env
 ```
 
-Completá `.env` con tu `EMAIL_CONTACTO` (obligatorio) y, si vas a usar Google, tu
-`GOOGLE_MAPS_API_KEY`.
+Completá `.env` con tu `TOMTOM_API_KEY` (gratis en [my.tomtom.com](https://my.tomtom.com),
+sin tarjeta) y tu `EMAIL_CONTACTO` (obligatorio para OpenStreetMap y para buscar mails). La
+clave de Google es opcional.
 
 ### Cómo obtener la clave de Google sin gastar
 
@@ -123,7 +134,8 @@ solo al llegar a `LIMITE_CONSULTAS_MES`.
 ## Uso
 
 ```bash
-python -m prospectos buscar --rubro "limpieza" --ciudad "Houston, TX"            # OpenStreetMap
+python -m prospectos buscar --rubro "limpieza" --ciudad "Houston, TX" --paginas 2   # TomTom
+python -m prospectos buscar --rubro "limpieza" --ciudad "Houston, TX" --fuente osm
 python -m prospectos buscar --rubro "jardinería" --ciudad "Houston, TX" --fuente google --paginas 3
 python -m prospectos emails --limite 20
 python -m prospectos listar --min-puntaje 60
@@ -139,7 +151,8 @@ Estados posibles: `nuevo`, `contactado`, `interesado`, `demo_agendada`, `cerrado
 
 ## Tecnologías
 
-Python · httpx · OpenStreetMap (Nominatim, Overpass QL) · Google Places API (New) ·
+Python · httpx · TomTom Search API · OpenStreetMap (Nominatim, Overpass QL) ·
+Google Places API (New) ·
 SQLAlchemy 2 (SQLite o PostgreSQL) · pydantic-settings · BeautifulSoup ·
 Typer + Rich · openpyxl · pytest · Ruff · GitHub Actions
 
@@ -147,6 +160,7 @@ Typer + Rich · openpyxl · pytest · Ruff · GitHub Actions
 
 ```
 prospectos/
+  tomtom.py    cliente de TomTom Search API con tope diario
   osm.py       cliente de OpenStreetMap con varios servidores de respaldo
   places.py    cliente de Google Places (New) con tope mensual
   emails.py    búsqueda responsable de mails (robots.txt, pausas, User-Agent)

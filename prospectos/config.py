@@ -11,6 +11,10 @@ class Settings(BaseSettings):
     # Clave de la API oficial de Google Places (Google Cloud Console).
     google_maps_api_key: str = ""
 
+    # Clave gratuita de TomTom (my.tomtom.com, sin tarjeta) y tope diario propio.
+    tomtom_api_key: str = ""
+    limite_tomtom_dia: int = 2000
+
     # Base de datos local. SQLite alcanza para uso personal; acepta PostgreSQL.
     database_url: str = "sqlite:///prospectos.db"
 

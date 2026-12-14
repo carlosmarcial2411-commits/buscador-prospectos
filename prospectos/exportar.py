@@ -10,6 +10,7 @@ from openpyxl.utils import get_column_letter
 
 from prospectos.models import Prospecto
 from prospectos.osm import ATRIBUCION_OSM
+from prospectos.tomtom import ATRIBUCION_TOMTOM
 
 ATRIBUCION_GOOGLE = (
     "Datos de Google Maps: válidos hasta la fecha de la columna 'Datos válidos hasta'."
@@ -46,6 +47,8 @@ def atribuciones(prospectos: list[Prospecto]) -> list[str]:
     textos = []
     if "google" in fuentes:
         textos.append(ATRIBUCION_GOOGLE)
+    if "tomtom" in fuentes:
+        textos.append(ATRIBUCION_TOMTOM)
     if "osm" in fuentes:
         textos.append(f"Datos de negocios: {ATRIBUCION_OSM}.")
     return textos

@@ -14,9 +14,12 @@ from prospectos.emails import BuscadorEmails
 from prospectos.exportar import exportar as exportar_archivo
 from prospectos.osm import ClienteOSM, ErrorOSM
 from prospectos.places import ClientePlaces, ErrorPlaces, LimiteMensualAlcanzado, consultas_del_mes
+from prospectos.tomtom import ClienteTomTom, ErrorTomTom, LimiteDiarioAlcanzado, consultas_de_hoy
+
+ERRORES_FUENTE = (ErrorPlaces, LimiteMensualAlcanzado, ErrorOSM, ErrorTomTom, LimiteDiarioAlcanzado)
 
 app = typer.Typer(
-    help="Buscador de clientes potenciales en EE. UU. (OpenStreetMap y Google Places).",
+    help="Buscador de clientes potenciales en EE. UU. (TomTom, OpenStreetMap y Google Places).",
     no_args_is_help=True,
 )
 consola = Console()
@@ -31,6 +34,11 @@ def _cliente(sesion) -> ClientePlaces:
     return ClientePlaces(s.google_maps_api_key, sesion, s.limite_consultas_mes)
 
 
+def _cliente_tomtom(sesion) -> ClienteTomTom:
+    s = get_settings()
+    return ClienteTomTom(s.tomtom_api_key, sesion, s.limite_tomtom_dia)
+
+
 def _salir_con_error(mensaje: str) -> None:
     consola.print(f"[red]{mensaje}[/red]")
     raise typer.Exit(1)
@@ -41,15 +49,27 @@ def buscar(
     rubro: Annotated[str, typer.Option(help="Ej.: 'jardinería', 'limpieza', 'techos'")],
     ciudad: Annotated[str, typer.Option(help="Ej.: 'Houston, TX'")],
     fuente: Annotated[
-        str, typer.Option(help="'osm' (gratis, sin clave) o 'google' (Places API)")
-    ] = "osm",
-    paginas: Annotated[int, typer.Option(min=1, max=3, help="Solo Google: páginas de 20")] = 1,
+        str,
+        typer.Option(help="'tomtom' (gratis, sin tarjeta), 'osm' (gratis) o 'google'"),
+    ] = "tomtom",
+    paginas: Annotated[
+        int, typer.Option(min=1, max=10, help="TomTom: páginas de 100; Google: de 20 (máx. 3)")
+    ] = 1,
 ):
     """Busca negocios por rubro y ciudad y los guarda sin duplicados."""
     s = get_settings()
     with _sesion() as sesion:
         try:
-            if fuente == "google":
+            if fuente == "tomtom":
+                r = servicio.buscar_tomtom(
+                    sesion,
+                    _cliente_tomtom(sesion),
+                    rubro,
+                    ciudad,
+                    paginas,
+                    s.dias_vencimiento_google,
+                )
+            elif fuente == "google":
                 r = servicio.buscar(
                     sesion, _cliente(sesion), rubro, ciudad, paginas, s.dias_vencimiento_google
                 )
@@ -57,8 +77,8 @@ def buscar(
                 _exigir_email_contacto()
                 r = servicio.buscar_osm(sesion, ClienteOSM(s.user_agent), rubro, ciudad)
             else:
-                _salir_con_error("Fuente inválida: usá 'osm' o 'google'.")
-        except (ErrorPlaces, LimiteMensualAlcanzado, ErrorOSM) as e:
+                _salir_con_error("Fuente inválida: usá 'tomtom', 'osm' o 'google'.")
+        except ERRORES_FUENTE as e:
             _salir_con_error(str(e))
     consola.print(
         f"Fuente: {fuente} | nuevos: {r.nuevos} | actualizados: {r.actualizados}"
@@ -176,23 +196,31 @@ def baja(prospecto_id: int, motivo: str = "pidió no ser contactado"):
 
 @app.command()
 def refrescar(limite: int = 50):
-    """Renueva por place_id los datos vencidos de los prospectos activos."""
+    """Renueva por id los datos vencidos (Google y TomTom) de los prospectos activos."""
+    s = get_settings()
     with _sesion() as sesion:
+        clientes = {}
+        if s.google_maps_api_key:
+            clientes["google"] = _cliente(sesion)
+        if s.tomtom_api_key:
+            clientes["tomtom"] = _cliente_tomtom(sesion)
+        if not clientes:
+            _salir_con_error("No hay claves configuradas (TOMTOM_API_KEY o GOOGLE_MAPS_API_KEY).")
         try:
             renovados, perdidos = servicio.refrescar(
-                sesion, _cliente(sesion), get_settings().dias_vencimiento_google, limite
+                sesion, clientes, s.dias_vencimiento_google, limite
             )
-        except (ErrorPlaces, LimiteMensualAlcanzado) as e:
+        except ERRORES_FUENTE as e:
             _salir_con_error(str(e))
-    consola.print(f"Renovados: {renovados} | ya no figuran en Google: {perdidos}")
+    consola.print(f"Renovados: {renovados} | ya no figuran en la fuente: {perdidos}")
 
 
 @app.command()
 def purgar():
-    """Borra los datos de Google vencidos (quedan el place_id y tus notas)."""
+    """Borra los datos vencidos de Google y TomTom (quedan el id y tus notas)."""
     with _sesion() as sesion:
         cantidad = servicio.purgar_vencidos(sesion)
-    consola.print(f"Datos de Google borrados en {cantidad} prospectos.")
+    consola.print(f"Datos vencidos borrados en {cantidad} prospectos.")
 
 
 @app.command()
@@ -211,8 +239,10 @@ def exportar(
 
 @app.command()
 def uso():
-    """Muestra cuántas consultas a Google se usaron este mes."""
+    """Muestra cuántas consultas se usaron (TomTom hoy, Google este mes)."""
     s = get_settings()
     with _sesion() as sesion:
+        consola.print(f"TomTom hoy: {consultas_de_hoy(sesion)} de {s.limite_tomtom_dia}")
         for tipo in ("text_search", "place_details"):
-            consola.print(f"{tipo}: {consultas_del_mes(sesion, tipo)} de {s.limite_consultas_mes}")
+            usadas = consultas_del_mes(sesion, tipo)
+            consola.print(f"Google {tipo} este mes: {usadas} de {s.limite_consultas_mes}")

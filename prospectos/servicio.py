@@ -11,6 +11,7 @@ from prospectos.models import ESTADOS, Contacto, NoContactar, Prospecto
 from prospectos.osm import ClienteOSM
 from prospectos.places import ClientePlaces, Lugar
 from prospectos.puntaje import calcular_puntaje
+from prospectos.tomtom import ClienteTomTom
 
 CAMPOS_GOOGLE = (
     "nombre",
@@ -23,6 +24,8 @@ CAMPOS_GOOGLE = (
     "tipo",
 )
 ESTADOS_CERRADOS = ("descartado", "no_contactar", "cerrado")
+# Fuentes cuyos datos no se pueden guardar para siempre: vencen y se renuevan por id.
+FUENTES_CON_VENCIMIENTO = ("google", "tomtom")
 
 
 def a_utc(fecha: datetime | None) -> datetime | None:
@@ -65,7 +68,7 @@ def recalcular_puntaje(p: Prospecto) -> None:
 def _aplicar_lugar(p: Prospecto, lugar: Lugar, dias_vencimiento: int) -> None:
     for campo in CAMPOS_GOOGLE:
         setattr(p, campo, getattr(lugar, campo))
-    if p.fuente == "google":
+    if p.fuente in FUENTES_CON_VENCIMIENTO:
         p.datos_google_hasta = datetime.now(UTC) + timedelta(days=dias_vencimiento)
     if lugar.email and not p.email:
         p.email, p.email_fuente, p.email_revisado = lugar.email, "OpenStreetMap", True
@@ -117,6 +120,21 @@ def buscar(
     return resumen
 
 
+def buscar_tomtom(
+    sesion: Session,
+    cliente: ClienteTomTom,
+    rubro: str,
+    ciudad: str,
+    paginas: int = 1,
+    dias_vencimiento: int = 30,
+) -> ResumenBusqueda:
+    """Busca con TomTom (gratis, sin tarjeta). Los datos vencen como los de Google."""
+    resumen = ResumenBusqueda(paginas=paginas)
+    lugares = cliente.buscar(rubro, ciudad, paginas)
+    _guardar_lugares(sesion, lugares, rubro, ciudad, "tomtom", dias_vencimiento, resumen)
+    return resumen
+
+
 def buscar_osm(sesion: Session, cliente: ClienteOSM, rubro: str, ciudad: str) -> ResumenBusqueda:
     """Busca con OpenStreetMap (gratis, sin clave). Los datos no vencen (licencia ODbL)."""
     resumen = ResumenBusqueda(paginas=1)
@@ -158,7 +176,8 @@ def vencidos(sesion: Session, cuando: datetime | None = None) -> list[Prospecto]
         p
         for p in sesion.scalars(
             select(Prospecto).where(
-                Prospecto.fuente == "google", Prospecto.datos_google_hasta.is_not(None)
+                Prospecto.fuente.in_(FUENTES_CON_VENCIMIENTO),
+                Prospecto.datos_google_hasta.is_not(None),
             )
         ).all()
         if a_utc(p.datos_google_hasta) <= cuando
@@ -177,16 +196,20 @@ def purgar_vencidos(sesion: Session, cuando: datetime | None = None) -> int:
 
 
 def refrescar(
-    sesion: Session, cliente: ClientePlaces, dias_vencimiento: int = 30, limite: int = 50
+    sesion: Session,
+    clientes: dict,
+    dias_vencimiento: int = 30,
+    limite: int = 50,
 ) -> tuple[int, int]:
-    """Renueva por place_id los prospectos activos con datos vencidos o borrados.
+    """Renueva por id los prospectos activos con datos vencidos o borrados.
 
-    Devuelve (renovados, ya_no_existen).
+    `clientes` relaciona cada fuente con su cliente, p. ej. {"google": ..., "tomtom": ...};
+    las fuentes sin cliente se saltean. Devuelve (renovados, ya_no_existen).
     """
     ahora_ = datetime.now(UTC)
     activos = sesion.scalars(
         select(Prospecto).where(
-            Prospecto.estado.not_in(ESTADOS_CERRADOS), Prospecto.fuente == "google"
+            Prospecto.estado.not_in(ESTADOS_CERRADOS), Prospecto.fuente.in_(list(clientes))
         )
     ).all()
     a_renovar = [
@@ -194,10 +217,10 @@ def refrescar(
     ][:limite]
     renovados = perdidos = 0
     for p in a_renovar:
-        lugar = cliente.detalles(p.place_id)
+        lugar = clientes[p.fuente].detalles(p.place_id)
         if lugar is None:
             p.estado = "descartado"
-            p.notas = (p.notas + "\n" if p.notas else "") + "Ya no figura en Google."
+            p.notas = (p.notas + "\n" if p.notas else "") + "Ya no figura en la fuente."
             perdidos += 1
         else:
             _aplicar_lugar(p, lugar, dias_vencimiento)
