@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     tomtom_api_key: str = ""
     limite_tomtom_dia: int = 2000
 
+    # Versión de Overture Maps a usar (vacío = la última publicada).
+    overture_release: str = ""
+
     # Base de datos local. SQLite alcanza para uso personal; acepta PostgreSQL.
     database_url: str = "sqlite:///prospectos.db"
 

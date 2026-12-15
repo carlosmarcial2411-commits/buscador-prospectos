@@ -23,6 +23,7 @@ SERVIDORES_OVERPASS = (
     "https://overpass-api.de/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 )
 ATRIBUCION_OSM = "© colaboradores de OpenStreetMap (licencia ODbL)"
 
@@ -139,8 +140,8 @@ class ClienteOSM:
         self.dormir = dormir
         self.servidores = servidores
 
-    def area_de_ciudad(self, ciudad: str) -> int:
-        """Devuelve el id de área de Overpass para una ciudad de EE. UU."""
+    def _buscar_ciudad(self, ciudad: str) -> dict:
+        """Primer resultado de Nominatim que sea un límite administrativo (relation)."""
         try:
             resp = self.http.get(
                 URL_NOMINATIM,
@@ -154,8 +155,17 @@ class ClienteOSM:
         self.dormir(1.0)  # política de Nominatim: máximo 1 pedido por segundo
         for r in resp.json():
             if r.get("osm_type") == "relation":
-                return 3_600_000_000 + int(r["osm_id"])
+                return r
         raise ErrorOSM(f"No se encontró la ciudad '{ciudad}' en OpenStreetMap.")
+
+    def area_de_ciudad(self, ciudad: str) -> int:
+        """Devuelve el id de área de Overpass para una ciudad de EE. UU."""
+        return 3_600_000_000 + int(self._buscar_ciudad(ciudad)["osm_id"])
+
+    def caja_de_ciudad(self, ciudad: str) -> tuple[float, float, float, float]:
+        """Devuelve el recuadro de la ciudad como (sur, oeste, norte, este)."""
+        sur, norte, oeste, este = (float(x) for x in self._buscar_ciudad(ciudad)["boundingbox"])
+        return sur, oeste, norte, este
 
     def _consultar(self, url: str, consulta: str) -> list[dict]:
         """Devuelve los elementos o lanza ErrorOSM con el motivo del fallo."""

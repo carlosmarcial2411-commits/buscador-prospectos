@@ -10,12 +10,19 @@ y las normas de contacto comercial de EE. UU.
 
 ## Fuentes de datos
 
-| | TomTom (`--fuente tomtom`, por defecto) | OpenStreetMap (`--fuente osm`) | Google Places (`--fuente google`) |
-|---|---|---|---|
-| Costo | Cupo gratis diario, **sin tarjeta**; al agotarse responde 429 y no cobra | Gratis, sin clave | Cupo gratis mensual; requiere tarjeta |
-| Cobertura | Alta (datos comerciales) | Menor: depende de la comunidad | Muy alta |
-| Guardado | Solo el id; el resto vence a los 30 días | Permitido citando la fuente (ODbL) | Solo el `place_id`; el resto vence |
-| Mails | No; se buscan en el sitio web del negocio | A veces en el propio mapa | No; se buscan en el sitio web |
+| | Overture Maps (`--fuente overture`) | TomTom (`--fuente tomtom`, por defecto) | OpenStreetMap (`--fuente osm`) | Google Places (`--fuente google`) |
+|---|---|---|---|---|
+| Costo | Gratis, sin clave ni cuenta | Cupo gratis diario, **sin tarjeta**; al agotarse responde 429 y no cobra | Gratis, sin clave | Cupo gratis mensual; requiere tarjeta |
+| Cobertura | Alta (Meta, Microsoft, Foursquare y otros) | Alta (datos comerciales) | Menor: depende de la comunidad | Muy alta |
+| Guardado | Permitido (CDLA Permissive 2.0 / Apache 2.0) | Solo el id; el resto vence a los 30 días | Permitido citando la fuente (ODbL) | Solo el `place_id`; el resto vence |
+| Entregar a un cliente | **Sí**, con la licencia | No | Sí, con la atribución | No |
+| Mails | A veces en el propio dato | No; se buscan en el sitio web del negocio | A veces en el propio mapa | No; se buscan en el sitio web |
+
+Overture Maps publica sus lugares como archivos Parquet públicos. El programa los consulta
+con DuckDB, que solo baja las partes de los archivos que caen dentro del recuadro de la
+ciudad (lo obtiene de Nominatim). Usa la última versión publicada en el catálogo de Overture,
+descarta los lugares cerrados o con poca confianza, y guarda aparte los que vienen de
+Foursquare porque llevan otra licencia (Apache 2.0).
 
 TomTom guarda los negocios en inglés, así que el programa traduce los rubros más comunes
 ("limpieza" → "house cleaning", "jardinería" → "landscaping", etc.) y busca en un radio de
@@ -87,6 +94,27 @@ Esto no es asesoramiento legal; son las reglas que el programa aplica por diseñ
 - Respetá los horarios del cliente (zona horaria de EE. UU.) y cualquier pedido de no
   volver a contactar.
 
+## Entregas para clientes
+
+Para vender listas de prospectos, solo se pueden entregar datos de fuentes cuya licencia
+lo permite. El modo de entrega se encarga de eso:
+
+```bash
+python -m prospectos buscar --rubro "limpieza" --ciudad "Houston, TX" --fuente overture
+python -m prospectos emails --limite 50          # mail público desde el sitio de cada negocio
+python -m prospectos verificar 12 15 18 --nota "web y teléfono ok"
+python -m prospectos exportar --entrega --solo-verificados --rubro limpieza --archivo entrega.xlsx
+```
+
+El archivo de entrega:
+
+- Incluye solo datos de Overture y OpenStreetMap. Los de TomTom y Google quedan afuera,
+  porque sus términos no permiten entregarlos a terceros.
+- No incluye notas internas, estados ni historial de contactos.
+- Muestra la fuente de cada negocio, dónde se publicó el mail y la fecha de verificación.
+- Trae una hoja "Fuentes y licencias" con la atribución y la licencia de cada fuente.
+- Respeta la lista de bajas y saca los descartados.
+
 ## Puntaje (0–100)
 
 Cada prospecto recibe puntos con un motivo visible:
@@ -134,6 +162,7 @@ solo al llegar a `LIMITE_CONSULTAS_MES`.
 ## Uso
 
 ```bash
+python -m prospectos buscar --rubro "limpieza" --ciudad "Houston, TX" --fuente overture
 python -m prospectos buscar --rubro "limpieza" --ciudad "Houston, TX" --paginas 2   # TomTom
 python -m prospectos buscar --rubro "limpieza" --ciudad "Houston, TX" --fuente osm
 python -m prospectos buscar --rubro "jardinería" --ciudad "Houston, TX" --fuente google --paginas 3

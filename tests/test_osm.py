@@ -130,7 +130,7 @@ def test_guardar_osm_no_vence_y_toma_email(sesion, tmp_path):
     assert p.fuente == "osm" and p.datos_google_hasta is None
     assert p.email == "info@limpiezamartinez.com" and p.email_revisado
     assert servicio.purgar_vencidos(sesion) == 0
-    hoja = exportar(servicio.listar(sesion), tmp_path / "l.xlsx")
+    hoja, _, _ = exportar(servicio.listar(sesion), tmp_path / "l.xlsx")
     from openpyxl import load_workbook
 
     textos = [str(c.value) for c in load_workbook(hoja).active["A"] if c.value]

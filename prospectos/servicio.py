@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from prospectos.emails import BuscadorEmails
 from prospectos.models import ESTADOS, Contacto, NoContactar, Prospecto
 from prospectos.osm import ClienteOSM
+from prospectos.overture import ClienteOverture
 from prospectos.places import ClientePlaces, Lugar
 from prospectos.puntaje import calcular_puntaje
 from prospectos.tomtom import ClienteTomTom
@@ -26,6 +27,15 @@ CAMPOS_GOOGLE = (
 ESTADOS_CERRADOS = ("descartado", "no_contactar", "cerrado")
 # Fuentes cuyos datos no se pueden guardar para siempre: vencen y se renuevan por id.
 FUENTES_CON_VENCIMIENTO = ("google", "tomtom")
+# Fuentes abiertas cuyos datos se pueden entregar a un cliente, con su atribución.
+FUENTES_ENTREGABLES = ("osm", "overture", "overture_fsq")
+NOMBRE_FUENTE = {
+    "osm": "OpenStreetMap",
+    "overture": "Overture Maps",
+    "overture_fsq": "Foursquare vía Overture Maps",
+    "tomtom": "TomTom",
+    "google": "Google Maps",
+}
 
 
 def a_utc(fecha: datetime | None) -> datetime | None:
@@ -71,7 +81,8 @@ def _aplicar_lugar(p: Prospecto, lugar: Lugar, dias_vencimiento: int) -> None:
     if p.fuente in FUENTES_CON_VENCIMIENTO:
         p.datos_google_hasta = datetime.now(UTC) + timedelta(days=dias_vencimiento)
     if lugar.email and not p.email:
-        p.email, p.email_fuente, p.email_revisado = lugar.email, "OpenStreetMap", True
+        p.email, p.email_revisado = lugar.email, True
+        p.email_fuente = NOMBRE_FUENTE.get(p.fuente, p.fuente)
     recalcular_puntaje(p)
 
 
@@ -141,6 +152,32 @@ def buscar_osm(sesion: Session, cliente: ClienteOSM, rubro: str, ciudad: str) ->
     lugares = cliente.buscar(rubro, ciudad)
     _guardar_lugares(sesion, lugares, rubro, ciudad, "osm", 0, resumen)
     return resumen
+
+
+def buscar_overture(
+    sesion: Session, cliente: ClienteOverture, rubro: str, ciudad: str, limite: int = 500
+) -> ResumenBusqueda:
+    """Busca con Overture Maps (gratis, sin clave). Los datos no vencen (licencias abiertas)."""
+    resumen = ResumenBusqueda(paginas=1)
+    lugares, de_foursquare = cliente.buscar(rubro, ciudad, limite)
+    comunes = [lu for lu in lugares if lu.place_id not in de_foursquare]
+    foursquare = [lu for lu in lugares if lu.place_id in de_foursquare]
+    _guardar_lugares(sesion, comunes, rubro, ciudad, "overture", 0, resumen)
+    _guardar_lugares(sesion, foursquare, rubro, ciudad, "overture_fsq", 0, resumen)
+    return resumen
+
+
+def verificar(sesion: Session, ids: list[int], nota: str = "") -> list[Prospecto]:
+    """Marca prospectos como verificados a mano en su sitio web, con fecha y nota opcional."""
+    prospectos = [obtener(sesion, i) for i in ids]
+    ahora_ = datetime.now(UTC)
+    for p in prospectos:
+        p.verificado_el = ahora_
+        if nota:
+            linea = f"Verificado {ahora_:%Y-%m-%d}: {nota}"
+            p.notas = f"{p.notas}\n{linea}" if p.notas else linea
+    sesion.commit()
+    return prospectos
 
 
 def completar_emails(

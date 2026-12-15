@@ -105,7 +105,7 @@ def test_refrescar_renueva_por_place_id(sesion):
 
 def test_exportar_excel_con_atribucion(sesion, tmp_path):
     cargar(sesion)
-    archivo = exportar(servicio.listar(sesion), tmp_path / "lista.xlsx")
+    archivo, _, _ = exportar(servicio.listar(sesion), tmp_path / "lista.xlsx")
     hoja = load_workbook(archivo).active
     assert hoja["C2"].value == "Jardinería Hermanos López"
     textos = [c.value for c in hoja["A"] if c.value]

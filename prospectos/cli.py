@@ -13,13 +13,21 @@ from prospectos.db import crear_sesion
 from prospectos.emails import BuscadorEmails
 from prospectos.exportar import exportar as exportar_archivo
 from prospectos.osm import ClienteOSM, ErrorOSM
+from prospectos.overture import ClienteOverture, ErrorOverture
 from prospectos.places import ClientePlaces, ErrorPlaces, LimiteMensualAlcanzado, consultas_del_mes
 from prospectos.tomtom import ClienteTomTom, ErrorTomTom, LimiteDiarioAlcanzado, consultas_de_hoy
 
-ERRORES_FUENTE = (ErrorPlaces, LimiteMensualAlcanzado, ErrorOSM, ErrorTomTom, LimiteDiarioAlcanzado)
+ERRORES_FUENTE = (
+    ErrorPlaces,
+    LimiteMensualAlcanzado,
+    ErrorOSM,
+    ErrorOverture,
+    ErrorTomTom,
+    LimiteDiarioAlcanzado,
+)
 
 app = typer.Typer(
-    help="Buscador de clientes potenciales en EE. UU. (TomTom, OpenStreetMap y Google Places).",
+    help="Buscador de clientes potenciales en EE. UU. (Overture, TomTom, OpenStreetMap, Google).",
     no_args_is_help=True,
 )
 consola = Console()
@@ -50,11 +58,14 @@ def buscar(
     ciudad: Annotated[str, typer.Option(help="Ej.: 'Houston, TX'")],
     fuente: Annotated[
         str,
-        typer.Option(help="'tomtom' (gratis, sin tarjeta), 'osm' (gratis) o 'google'"),
+        typer.Option(
+            help="'overture' (abierta, se puede entregar a clientes), 'tomtom', 'osm' o 'google'"
+        ),
     ] = "tomtom",
     paginas: Annotated[
         int, typer.Option(min=1, max=10, help="TomTom: páginas de 100; Google: de 20 (máx. 3)")
     ] = 1,
+    limite: Annotated[int, typer.Option(min=1, max=5000, help="Overture: máximo de lugares")] = 500,
 ):
     """Busca negocios por rubro y ciudad y los guarda sin duplicados."""
     s = get_settings()
@@ -76,8 +87,13 @@ def buscar(
             elif fuente == "osm":
                 _exigir_email_contacto()
                 r = servicio.buscar_osm(sesion, ClienteOSM(s.user_agent), rubro, ciudad)
+            elif fuente == "overture":
+                _exigir_email_contacto()
+                consola.print("Consultando Overture Maps (puede tardar unos minutos)...")
+                cliente = ClienteOverture(ClienteOSM(s.user_agent), s.overture_release or None)
+                r = servicio.buscar_overture(sesion, cliente, rubro, ciudad, limite)
             else:
-                _salir_con_error("Fuente inválida: usá 'tomtom', 'osm' o 'google'.")
+                _salir_con_error("Fuente inválida: usá 'overture', 'tomtom', 'osm' o 'google'.")
         except ERRORES_FUENTE as e:
             _salir_con_error(str(e))
     consola.print(
@@ -224,17 +240,51 @@ def purgar():
 
 
 @app.command()
+def verificar(
+    ids: Annotated[list[int], typer.Argument(help="IDs de los prospectos verificados")],
+    nota: Annotated[str, typer.Option(help="Qué comprobaste, ej.: 'web y teléfono ok'")] = "",
+):
+    """Marca prospectos como verificados a mano en su sitio web (fecha de hoy)."""
+    with _sesion() as sesion:
+        try:
+            lista = servicio.verificar(sesion, ids, nota)
+        except ValueError as e:
+            _salir_con_error(str(e))
+    consola.print(f"Verificados: {', '.join(f'#{p.id}' for p in lista)}")
+
+
+@app.command()
 def exportar(
     archivo: Annotated[Path, typer.Option(help="Ruta .xlsx o .csv")] = Path("prospectos.xlsx"),
     estado: Annotated[str | None, typer.Option()] = None,
     min_puntaje: int = 0,
+    rubro: Annotated[str | None, typer.Option(help="Solo este rubro (como se buscó)")] = None,
+    ciudad: Annotated[str | None, typer.Option(help="Solo esta ciudad (como se buscó)")] = None,
+    entrega: Annotated[
+        bool, typer.Option(help="Archivo para un cliente: solo fuentes entregables y licencias")
+    ] = False,
+    solo_verificados: Annotated[
+        bool, typer.Option(help="Con --entrega: solo los verificados a mano")
+    ] = False,
+    ingles: Annotated[
+        bool, typer.Option(help="Con --entrega: encabezados y licencias en inglés")
+    ] = False,
 ):
-    """Exporta la lista de llamadas a Excel o CSV."""
+    """Exporta la lista de llamadas (o una entrega para un cliente) a Excel o CSV."""
     with _sesion() as sesion:
         servicio.purgar_vencidos(sesion)
         filas = servicio.listar(sesion, estado, min_puntaje, limite=10_000)
-    exportar_archivo(filas, archivo)
-    consola.print(f"Exportados {len(filas)} prospectos a {archivo}")
+    if rubro:
+        filas = [p for p in filas if p.rubro == rubro]
+    if ciudad:
+        filas = [p for p in filas if p.ciudad == ciudad]
+    _, exportados, excluidos = exportar_archivo(filas, archivo, entrega, solo_verificados, ingles)
+    consola.print(f"Exportados {exportados} prospectos a {archivo}")
+    if entrega and excluidos:
+        consola.print(
+            f"[yellow]Quedaron afuera {excluidos}: datos de TomTom o Google (no se pueden "
+            "entregar), descartados, bajas o sin verificar.[/yellow]"
+        )
 
 
 @app.command()

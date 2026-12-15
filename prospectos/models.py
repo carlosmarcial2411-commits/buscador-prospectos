@@ -1,8 +1,9 @@
 """Tablas de la base.
 
-Fuentes: "google" (Places API), "tomtom" (Search API) u "osm" (OpenStreetMap,
-licencia ODbL: se puede guardar citando la fuente, por eso no vence). Los datos de
-Google y TomTom vencen y se renuevan por id.
+Fuentes: "google" (Places API), "tomtom" (Search API), "osm" (OpenStreetMap, licencia
+ODbL) y "overture" / "overture_fsq" (Overture Maps, licencias CDLA Permissive 2.0 y
+Apache 2.0). Los datos abiertos se pueden guardar citando la fuente, por eso no vencen.
+Los de Google y TomTom vencen y se renuevan por id.
 
 Separación clave para cumplir los términos de Google Maps Platform:
 - Datos de Google (nombre, dirección, teléfono, web, rating): tienen fecha de
@@ -38,7 +39,8 @@ class Prospecto(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     place_id: Mapped[str] = mapped_column(String(300), unique=True, index=True)
-    fuente: Mapped[str] = mapped_column(String(20), default="google")  # google | tomtom | osm
+    # google | tomtom | osm | overture | overture_fsq (Overture con datos de Foursquare)
+    fuente: Mapped[str] = mapped_column(String(20), default="google")
 
     # Contexto de la búsqueda (dato propio)
     rubro: Mapped[str] = mapped_column(String(100))
@@ -61,6 +63,7 @@ class Prospecto(Base):
     email_revisado: Mapped[bool] = mapped_column(default=False)
 
     # Datos propios
+    verificado_el: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     puntaje: Mapped[int] = mapped_column(Integer, default=0)
     motivos_puntaje: Mapped[str] = mapped_column(Text, default="")
     estado: Mapped[str] = mapped_column(String(30), default="nuevo", index=True)
